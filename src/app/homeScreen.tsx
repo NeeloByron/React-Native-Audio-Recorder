@@ -1,8 +1,83 @@
+import { useEffect, useMemo, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { View, Text, TextInput, TouchableOpacity, ScrollView,} from "react-native";
+import { Alert, Modal, View, Text, TextInput, TouchableOpacity, ScrollView,} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { File } from "expo-file-system";
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState, } from "expo-audio";
+
+// types for the recording 
+type Recording = {
+  id: string;
+  title: string;
+  uri: string;
+  createdAt: number;
+  durationMs: number;
+};
+
+const STORAGE_KEY = "recordings:v1";
+
+// turns milliseconds into an mm:ss string, e.g 8300 -> "01:23"
+function formatDuration(ms: number) {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+// short local date and time used in default titles, e.g "Nov 29, 19:23".
+function formatDate(timestamp: number) {
+  return new Date(timestamp).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
 
 export default function HomeScreen() {
+  const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeId, setActiveId] = useState<string | null>(null);
+   
+  // rename dialog state: which recording is being renamed and the draft title.
+  const [renaming, setRenaming] = useState<Recording | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+
+  // "document" keep file out of the cache directory, which the system can clear.
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    directory: "document",
+  });
+
+  const recorderState = useAudioRecorderState(recorder);
+
+  // one shared Player; the source is swapped when a different row is played.
+  const player = useAudioPlayer(null);
+  const playerStatus = useAudioPlayerStatus(player);
+
+  // loads the saved recordings list from storage once on mount.
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw) setRecordings(JSON.parse(raw) as Recording[]); 
+       } catch {
+        // empty list if storage can't be read.
+       } finally {
+        setLoaded(true);
+       }
+    })();
+  }, []);
+
+  // saves the list whenever it changes but only after the initial load has finished so an empty list never overwrites saved data.
+  useEffect(() => {
+    if (!loaded) return;
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(recordings)).catch(() => {});
+  }, [recordings, loaded]);
+
+  
   return (
     <View className="flex-1 bg-[#111214]">
       <StatusBar style="light" />
@@ -33,8 +108,6 @@ export default function HomeScreen() {
         {/* Recordings heading */}
         <View className="mx-6 mb-5 flex-row items-center justify-between">
           <Text className="text-xl font-semibold text-white">My recordings</Text>
-
-          <Text className="text-sm text-gray-400">0 recordings</Text>
         </View>
 
         {/* Empty state */}
