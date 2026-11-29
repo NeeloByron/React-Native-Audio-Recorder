@@ -4,7 +4,7 @@ import { Alert, Modal, View, Text, TextInput, TouchableOpacity, ScrollView,} fro
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { File } from "expo-file-system";
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState, } from "expo-audio";
+import { AudioModule, RecordingPresets, setAudioModeAsync, setIsAudioActiveAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState, } from "expo-audio";
 
 // types for the recording 
 type Recording = {
@@ -77,6 +77,120 @@ export default function HomeScreen() {
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(recordings)).catch(() => {});
   }, [recordings, loaded]);
 
+  // asks for microphone permission, stops any playback, then starts a new recording. Shows an alert if permission is denied or recording fails.
+  const startRecording = async () => {
+    try{
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Microphone access is off", "Allow microphone access in your device settings to record voice note."
+        );
+        return;
+      }
+
+       player.pause();
+       setActiveId(null);
+
+       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
+       await recorder.prepareToRecordAsync();
+       recorder.record();
+    } catch {
+      Alert.alert("Couldn't start recording", "Please try again.");
+    }
+  };  
+
+  // stops the recording, restores the normal audio mode and adds the new file to the top of the list.
+  const stopRecording = async () => {
+    try {
+      // reads the duration first
+      const {durationMillis} = recorder.getStatus();
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false });
+
+      const uri = recorder.uri;
+      if (!uri) return;
+
+      const createdAt = Date.now();
+      const next: Recording = {
+        id: String(createdAt),
+        title: `Voice note ${formatDate(createdAt)}`,
+        uri,
+        createdAt,
+        durationMs: durationMillis,
+      };
+      setRecordings((prev) => [next, ...prev]);
+    } catch { 
+      Alert.alert("Couldn't save recording", "Please try agin")
+    }
+  };
+
+  // plays or pause a recording. Tapping the active now toggle it (and restarts from the beginning if it had finished) tapping another row loads that file into the shared okayer
+  const togglePlayback = async (item: Recording) => {
+    try {
+      if (activeId === item.id) {
+        if (playerStatus.playing) {
+          player.pause();
+          return;
+        }
+          if (playerStatus.didJustFinish) await player.seekTo(0);
+          player.play();
+          return;
+      }
+         player.replace(item.uri);
+         setActiveId(item.id);
+         player.play();
+    } catch {
+         Alert.alert("Couldn't play this recording");
+    }
+  }
+
+  // opens the rename dialog pre-filled with the current title.
+  const openRename = (item: Recording) => {
+    setRenaming(item);
+    setDraftTitle(item.title);
+  };
+
+  // saves the draft title: empty title is ignored
+  const saveRename = () => {
+    const title = draftTitle.trim();
+    if (renaming && title) {
+      setRecordings((prev) => 
+      prev.map((r) => (r.id === renaming.id? {...r, title } : r)));
+    }
+    setRenaming(null);
+  };
+
+  // deletes a recording: stops playback if it is the active one, removes the audio file from disk, then removes it from the list
+  const deleteRecording = (item: Recording) => {
+    try {
+      if (activeId === item.id) {
+        player.pause();
+        setActiveId(null);
+      }
+      const file = new File(item.uri);
+      if (file.exists) file.delete();
+    } catch {
+      // if the file can't be removed we wil drop it from the list.
+    }
+    setRecordings((prev) => prev.filter((r) => r.id !== item.id));
+  };
+
+  // asks for confirmation before deleting.
+  const confirmDelete = (item: Recording) => {
+    Alert.alert("Delete recording?", `"${item.title}" will be removed from this device.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => deleteRecording(item) },
+    ]);
+  };
+  
+  // recordings whose title matches the search box.
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return recordings;
+    return recordings.filter((r) => r.title.toLowerCase().includes(q));
+  }, [recordings, query]);
+
+  const isRecording = recorderState.isRecording;
   
   return (
     <View className="flex-1 bg-[#111214]">
