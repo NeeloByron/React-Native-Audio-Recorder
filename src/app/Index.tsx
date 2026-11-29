@@ -5,77 +5,61 @@ import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { File } from "expo-file-system";
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState, } from "expo-audio";
-
-// types for the recording 
-type Recording = {
-  id: string;
-  title: string;
-  uri: string;
-  createdAt: number;
-  durationMs: number;
-};
-
-const STORAGE_KEY = "recordings:v1";
-
-// turns milliseconds into an mm:ss string, e.g 8300 -> "01:23"
-function formatDuration(ms: number) {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
-// short local date and time used in default titles, e.g "Nov 29, 19:23".
-function formatDate(timestamp: number) {
-  return new Date(timestamp).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
+import RecordingRow from "../components/RecordingRow";
+import SettingsModal from "../components/settingsModal";
+import { DEFAULT_SETTINGS, RATES, RECORDINGS_KEY, Recording, SETTINGS_KEY, Settings, formatDate, formatDuration, } from "../lib/recordings";
 
 export default function HomeScreen() {
   const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
-   
+  const [showSettings, setShowSettings] = useState(false);
+
   // rename dialog state: which recording is being renamed and the draft title.
   const [renaming, setRenaming] = useState<Recording | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
 
   // "document" keep file out of the cache directory, which the system can clear.
-  const recorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    directory: "document",
-  });
-
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, directory: "document", });
   const recorderState = useAudioRecorderState(recorder);
 
   // one shared Player; the source is swapped when a different row is played.
-  const player = useAudioPlayer(null);
+  const player = useAudioPlayer(null, { updateInterval: 250 });
   const playerStatus = useAudioPlayerStatus(player);
 
   // loads the saved recordings list from storage once on mount.
   useEffect(() => {
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) setRecordings(JSON.parse(raw) as Recording[]); 
-       } catch {
-        // empty list if storage can't be read.
-       } finally {
+        const [rawRecordings, rawSettings] = await Promise.all([
+          AsyncStorage.getItem(RECORDINGS_KEY),
+          AsyncStorage.getItem(SETTINGS_KEY),
+        ]);
+        if (rawRecordings) setRecordings(JSON.parse(rawRecordings) as Recording[]);
+        if (rawSettings) {
+          setSettings({ ...DEFAULT_SETTINGS, ...(JSON.parse(rawSettings) as Partial<Settings>) });
+        }
+      } catch {
+        // Fall back to an empty list and default settings.
+      } finally {
         setLoaded(true);
-       }
+      }
     })();
   }, []);
 
   // saves the list whenever it changes but only after the initial load has finished so an empty list never overwrites saved data.
   useEffect(() => {
     if (!loaded) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(recordings)).catch(() => {});
+    AsyncStorage.setItem(RECORDINGS_KEY, JSON.stringify(recordings)).catch(() => {});
   }, [recordings, loaded]);
+
+  // same for settings.
+  useEffect(() => {
+    if(!loaded) return;
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)).catch(() => {});
+  }, [settings, loaded]);
 
   // asks for microphone permission, stops any playback, then starts a new recording. Shows an alert if permission is denied or recording fails.
   const startRecording = async () => {
@@ -137,11 +121,36 @@ export default function HomeScreen() {
           return;
       }
          player.replace(item.uri);
+         player.setPlaybackRate(settings.playbackRate);
          setActiveId(item.id);
          player.play();
     } catch {
          Alert.alert("Couldn't play this recording");
     }
+  }
+
+  // jumps the active recording to the given position in seconds.
+  const seekTo = async (seconds: number) => {
+    try {
+      await player.seekTo(seconds);
+    } catch {
+      // ignore seeks that fail while the file is still working loading.
+    }
+  }
+
+  // steps to the next speed in the list and applies it now
+  const cycleRate = () => {
+    const index = RATES.indexOf(settings.playbackRate);
+    const next = RATES[(index + 1) % RATES.length];
+    setSettings((prev) => ({ ...prev, playbackRate: next}));
+    player.setPlaybackRate(next);
+  }
+
+  // saves new settings; a speed change also applies to the current playback.
+  const changeSettings = (next: Settings) => {
+    setSettings(next);
+    if (next.playbackRate !== settings.playbackRate)
+      player.setPlaybackRate(next.playbackRate);
   }
 
   // opens the rename dialog pre-filled with the current title.
@@ -246,38 +255,21 @@ export default function HomeScreen() {
         ) : (
            <View className="mx-6">
             {visible.map((item) => {
-              const isPlaying = activeId === item.id && playerStatus.playing;
-
-              return (
-                        <View
+              const isActive = activeId === item.id;
+               return (
+                 <RecordingRow
                                key={item.id}
-                               className="mb-3 flex-row items-center rounded-2xl border border-[#292a2d] bg-[#1a1b1e] p-4">
-                  <TouchableOpacity
-                                   onPress={() => togglePlayback(item)}
-                                   accessibilityLabel={isPlaying ? "Pause recording" : "Play recording"}
-                                   className="h-12 w-12 items-center justify-center rounded-full bg-white">
-                                   <Ionicons name={isPlaying ? "pause" : "play"} size={22} color="#111214" />
-                  </TouchableOpacity>
-
-                  <View className="ml-4 flex-1">
-                    <Text className="font-semibold text-white" numberOfLines={1}>{item.title}</Text>
-                    <Text className="mt-1 text-sm text-gray-400">{formatDuration(item.durationMs)}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                                   onPress={() => openRename(item)}
-                                   accessibilityLabel="Rename recording"
-                                   className="h-10 w-10 items-center justify-center">
-                      <Ionicons name="create-outline" size={20} color="#a1a1aa" />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                                   onPress={() => confirmDelete(item)}
-                                   accessibilityLabel="Delete recording"
-                                   className="h-10 w-10 items-center justify-center">
-                     <Ionicons name="trash-outline" size={20} color="#a1a1aa" />
-                  </TouchableOpacity>
-                </View>
+                               item={item}
+                               isActive={isActive}
+                               isPlaying={isActive && playerStatus.playing}
+                               positionSec={isActive ? playerStatus.currentTime : 0}
+                               durationSec={isActive ? playerStatus.duration : 0}
+                               rate={settings.playbackRate}
+                               onTogglePlay={() => togglePlayback(item)}
+                               onSeek={seekTo}
+                               onCycleRate={cycleRate}
+                               onRename={() => openRename(item)}
+                               onDelete={() => confirmDelete(item)}/>
               );
             })}
           </View>
@@ -343,6 +335,13 @@ export default function HomeScreen() {
           </View>
         </View>
       </Modal>
+
+     {/* Settings */}
+      <SettingsModal
+                    visible={showSettings}
+                    settings={settings}
+                    onChange={changeSettings}
+                    onClose={() => setShowSettings(false)}/>
     </View>
   );
 }
