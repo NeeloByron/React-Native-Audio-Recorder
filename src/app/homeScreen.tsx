@@ -191,12 +191,12 @@ export default function HomeScreen() {
   }, [recordings, query]);
 
   const isRecording = recorderState.isRecording;
-  
+
   return (
     <View className="flex-1 bg-[#111214]">
       <StatusBar style="light" />
 
-      <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+      <ScrollView className="flex-1" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {/* Header */}
         <View className="px-6 pt-16 pb-6">
           <View className="flex-row items-center justify-between">
@@ -214,6 +214,8 @@ export default function HomeScreen() {
         <View className="mx-6 mb-8 flex-row items-center rounded-2xl border border-[#292a2d] bg-[#1c1d20] px-4">
           <Ionicons name="search-outline" size={20} color="#85858b" />
           <TextInput
+                     value={query}
+                     onChangeText={setQuery}
                      placeholder="Search your recordings..."
                      placeholderTextColor="#85858b"
                      className="flex-1 px-3 py-4 text-white"/>
@@ -222,9 +224,11 @@ export default function HomeScreen() {
         {/* Recordings heading */}
         <View className="mx-6 mb-5 flex-row items-center justify-between">
           <Text className="text-xl font-semibold text-white">My recordings</Text>
+          <Text className="text-sm text-gray-400">{recordings.length} {recordings.length === 1 ? "recording" : "recordings"}</Text>
         </View>
 
-        {/* Empty state */}
+        {/* List / Empty state */}
+        {recordings.length === 0 ? (
         <View className="mx-6 items-center rounded-3xl border border-[#292a2d] bg-[#1a1b1e] px-6 py-12">
           <View className="mb-5 h-20 w-20 items-center justify-center rounded-full bg-[#27282b]">
             <Ionicons name="mic-outline" size={36} color="#a1a1aa" />
@@ -237,6 +241,47 @@ export default function HomeScreen() {
             first thought, idea or memory.
           </Text>
         </View>
+        ) : visible.length === 0 ? (
+          <Text className="mt-6 text-center text-gray-400">No recordings match your search.</Text>
+        ) : (
+           <View className="mx-6">
+            {visible.map((item) => {
+              const isPlaying = activeId === item.id && playerStatus.playing;
+
+              return (
+                        <View
+                               key={item.id}
+                               className="mb-3 flex-row items-center rounded-2xl border border-[#292a2d] bg-[#1a1b1e] p-4">
+                  <TouchableOpacity
+                                   onPress={() => togglePlayback(item)}
+                                   accessibilityLabel={isPlaying ? "Pause recording" : "Play recording"}
+                                   className="h-12 w-12 items-center justify-center rounded-full bg-white">
+                                   <Ionicons name={isPlaying ? "pause" : "play"} size={22} color="#111214" />
+                  </TouchableOpacity>
+
+                  <View className="ml-4 flex-1">
+                    <Text className="font-semibold text-white" numberOfLines={1}>{item.title}</Text>
+                    <Text className="mt-1 text-sm text-gray-400">{formatDuration(item.durationMs)}</Text>
+                  </View>
+
+                  <TouchableOpacity
+                                   onPress={() => openRename(item)}
+                                   accessibilityLabel="Rename recording"
+                                   className="h-10 w-10 items-center justify-center">
+                      <Ionicons name="create-outline" size={20} color="#a1a1aa" />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                                   onPress={() => confirmDelete(item)}
+                                   accessibilityLabel="Delete recording"
+                                   className="h-10 w-10 items-center justify-center">
+                     <Ionicons name="trash-outline" size={20} color="#a1a1aa" />
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+          </View>
+        )}
 
         {/* Tip */}
         <View className="mx-6 mt-6 rounded-2xl bg-[#202124] p-5">
@@ -255,13 +300,49 @@ export default function HomeScreen() {
       {/* Record button */}
       <View className="px-6 pb-8 pt-4">
         <TouchableOpacity
-          activeOpacity={0.8}
-          className="flex-row items-center justify-center rounded-2xl bg-white py-5">
+                         activeOpacity={0.8}
+                         onPress={isRecording ? stopRecording : startRecording}
+                         className={`flex-row items-center justify-center rounded-2xl py-5 ${ isRecording ? "bg-[#ef4444]" : "bg-white"}`}>
           <Ionicons name="mic" size={24} color="#111214" />
 
-          <Text className="ml-3 text-lg font-bold text-[#111214]">Start recording</Text>
+          <Text className={`ml-3 text-lg font-bold ${isRecording ? "text-white" : "text-[#111214]"}`}>{isRecording
+              ? `Stop recording  ${formatDuration(recorderState.durationMillis)}`
+              : "Start recording"}</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Rename dialog */}
+      <Modal
+             visible={renaming !== null}
+             transparent
+             animationType="fade"
+             onRequestClose={() => setRenaming(null)}>
+        <View className="flex-1 items-center justify-center bg-black/60 px-6">
+          <View className="w-full rounded-3xl border border-[#292a2d] bg-[#1a1b1e] p-6">
+            <Text className="text-lg font-semibold text-white">Rename recording</Text>
+
+            <TextInput
+                      value={draftTitle}
+                      onChangeText={setDraftTitle}
+                      autoFocus
+                      selectTextOnFocus
+                      onSubmitEditing={saveRename}
+                      returnKeyType="done"
+                      className="mt-4 rounded-2xl border border-[#292a2d] bg-[#1c1d20] px-4 py-4 text-white"/>
+
+            <View className="mt-5 flex-row justify-end">
+              <TouchableOpacity onPress={() => setRenaming(null)} className="px-4 py-3">
+                <Text className="font-semibold text-gray-400">Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={saveRename} className="rounded-xl bg-white px-5 py-3">
+                <Text className="font-semibold text-[#111214]">Save</Text>
+              </TouchableOpacity>
+              
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
